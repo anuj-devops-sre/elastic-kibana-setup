@@ -11,7 +11,6 @@ sudo apt-get update
 
 echo "=== Installing Elasticsearch ==="
 sudo apt-get install -y elasticsearch
-
 sudo tee /etc/elasticsearch/elasticsearch.yml > /dev/null << ESCFG
 cluster.name: elk-cluster
 node.name: elk-node-1
@@ -21,27 +20,23 @@ discovery.type: single-node
 xpack.security.enabled: false
 xpack.security.http.ssl.enabled: false
 ESCFG
-
 sudo systemctl daemon-reload
 sudo systemctl enable elasticsearch
 sudo systemctl start elasticsearch
 
 echo "=== Installing Kibana ==="
 sudo apt-get install -y kibana
-
 sudo tee /etc/kibana/kibana.yml > /dev/null << KBCFG
 server.port: 5601
 server.host: "0.0.0.0"
 elasticsearch.hosts: ["http://localhost:9200"]
 KBCFG
-
 sudo systemctl daemon-reload
 sudo systemctl enable kibana
 sudo systemctl start kibana
 
 echo "=== Installing Logstash ==="
 sudo apt-get install -y logstash
-
 sudo tee /etc/logstash/conf.d/syslog.conf > /dev/null << LSCFG
 input {
   beats {
@@ -62,14 +57,12 @@ output {
   }
 }
 LSCFG
-
 sudo systemctl daemon-reload
 sudo systemctl enable logstash
 sudo systemctl start logstash
 
 echo "=== Installing Filebeat ==="
 sudo apt-get install -y filebeat
-
 sudo tee /etc/filebeat/filebeat.yml > /dev/null << FBCFG
 filebeat.inputs:
   - type: log
@@ -81,7 +74,6 @@ output.logstash:
   hosts: ["localhost:5044"]
 logging.level: info
 FBCFG
-
 sudo systemctl daemon-reload
 sudo systemctl enable filebeat
 sudo systemctl start filebeat
