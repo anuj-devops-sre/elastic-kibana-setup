@@ -1,0 +1,6 @@
+server.port: 5601
+server.host: "0.0.0.0"
+elasticsearch.hosts:
+  - "http://elk-master-1:9200"
+  - "http://elk-data-1:9200"
+  - "http://elk-data-2:9200"

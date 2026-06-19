@@ -1,0 +1,14 @@
+cluster.name: elk-cluster
+node.name: elk-data-1
+node.roles: [ data, ingest ]
+network.host: 0.0.0.0
+http.port: 9200
+transport.port: 9300
+discovery.seed_hosts:
+  - elk-master-1
+  - elk-data-1
+  - elk-data-2
+cluster.initial_master_nodes:
+  - elk-master-1
+xpack.security.enabled: false
+xpack.security.http.ssl.enabled: false
