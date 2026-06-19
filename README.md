@@ -1,8 +1,13 @@
-# ELK Stack Setup on AWS EC2
+# ELK / EFK Stack Setup on AWS EC2
 
-A complete log management and observability stack on AWS EC2 using Terraform (Infrastructure as Code) and manual shell script method.
+A complete log management and observability stack on AWS EC2 — demonstrated in two deployment models:
 
-Two installation methods available - Filebeat or Fluentd as log shipper.
+1. **Single Node** — one EC2 instance, quick setup for dev/demo
+2. **Multi-Node Cluster** — dedicated master + data nodes, production-grade with replicas
+
+Two log shippers supported:
+- **Filebeat + Logstash** = ELK stack
+- **Fluentd** = EFK stack (no Logstash needed)
 
 ---
 
@@ -10,55 +15,94 @@ Two installation methods available - Filebeat or Fluentd as log shipper.
 
 | Tool          | Purpose                                      |
 |---------------|----------------------------------------------|
-| Terraform     | Provision EC2 + Security Group               |
-| AWS EC2       | Host all ELK services                        |
-| Elasticsearch | Store and index logs                         |
-| Logstash      | Parse logs (Filebeat method only)            |
-| Kibana        | Visualize logs and create dashboards         |
-| Filebeat      | Lightweight log shipper (Method 1)           |
-| Fluentd       | Advanced log shipper with plugins (Method 2) |
+| Terraform     | Provision EC2 + Security Group + EBS volumes |
+| AWS EC2       | Host all ELK/EFK services                    |
+| Elasticsearch | Store, index, and search logs                |
+| Logstash      | Parse and transform logs (ELK only)          |
+| Kibana        | Visualize logs, dashboards, ILM management   |
+| Filebeat      | Lightweight log shipper (ELK method)         |
+| Fluentd       | Flexible log shipper with 500+ plugins (EFK) |
 
 ---
 
 ## Architecture
 
-    Method 1 - Filebeat:
+    Single Node:
     [ Log Files ] --> Filebeat --> Logstash (5044) --> Elasticsearch (9200) --> Kibana (5601)
+    [ Log Files ] --> Fluentd  ----------------------> Elasticsearch (9200) --> Kibana (5601)
 
-    Method 2 - Fluentd:
-    [ Log Files ] --> Fluentd --> Elasticsearch (9200) --> Kibana (5601)
+    Multi-Node Cluster:
+    [ Log Files ] --> Fluentd --> Elasticsearch Master (9200/9300)
+                                        |
+                          +-------------+-------------+
+                          |                           |
+                   Data Node 1                  Data Node 2
+                   (primary shards)             (replica shards)
+                          |
+                       Kibana (5601)
 
 ---
 
 ## Project Structure
 
     elastic-kibana-setup/
-    |-- main.tf                        # EC2 + Security Group
-    |-- variables.tf                   # All input variables
-    |-- outputs.tf                     # Public IP, URLs
-    |-- terraform.tfvars               # Your actual values (fill before apply)
+    |-- main.tf                              # Single node EC2 + Security Group + EBS
+    |-- variables.tf                         # Input variables
+    |-- outputs.tf                           # Public IP, Kibana/ES URLs
+    |-- terraform.tfvars                     # Your actual values (fill before apply)
+    |
     |-- manual-setup/
-    |   |-- install-filebeat.sh        # ELK with Filebeat + Logstash
-    |   |-- install-fluentd.sh         # ELK with Fluentd (no Logstash)
+    |   |-- install-filebeat.sh              # ELK: Elasticsearch + Logstash + Kibana + Filebeat
+    |   |-- install-fluentd.sh              # EFK: Elasticsearch + Kibana + Fluentd
+    |
+    |-- elasticsearch/
+    |   |-- ilm-policy.json                 # Index Lifecycle Management — hot/warm/delete retention
+    |
+    |-- kibana/
+    |   |-- index-pattern.json              # Kibana index pattern (logstash-* or fluentd-*)
+    |
+    |-- cluster-setup/                      # Production multi-node cluster
+    |   |-- terraform/
+    |   |   |-- main.tf                     # 3 EC2s (1 master + 2 data) + EBS volumes per node
+    |   |   |-- variables.tf
+    |   |   |-- outputs.tf
+    |   |-- configs/
+    |   |   |-- master.yml                  # Elasticsearch master node config (node.roles: master)
+    |   |   |-- data-node.yml               # Elasticsearch data node config (node.roles: data, ingest)
+    |   |   |-- kibana.yml                  # Kibana pointing to all cluster nodes
+    |   |-- install-cluster.sh              # Bootstrap script (NODE_TYPE=master or data)
+    |
     |-- README.md
 
 ---
 
-## Pre-requisites
+## File Purpose — What DevOps/SRE Does With Each File
 
-- AWS CLI installed and configured (aws configure)
-- Terraform installed (>= 1.0)
-- An existing AWS account with:
-  - VPC ID
-  - Public Subnet ID
-  - EC2 Key Pair
-- Recommended EC2 size: t3.large or higher (ELK needs 4GB+ RAM)
+### Single Node Files
+
+| File | SRE Daily Work |
+|------|---------------|
+| `main.tf` | New environment chahiye — terraform apply. Instance upgrade karna ho — instance_type change karo |
+| `install-filebeat.sh` | New EC2 pe copy karke run karo — poora ELK stack ready. Service fail ho to script se troubleshoot |
+| `install-fluentd.sh` | EFK stack deploy karo — Logstash ki zarurat nahi. Kubernetes-friendly setup |
+| `elasticsearch/ilm-policy.json` | Disk full alert aaye — retention period change karo (30d to 15d). curl se apply karo |
+| `kibana/index-pattern.json` | Naya log index aaya — pattern add karo Kibana me. Dev logs dhundh rahe hain — pattern verify karo |
+
+### Cluster Setup Files
+
+| File | SRE Daily Work |
+|------|---------------|
+| `cluster-setup/terraform/main.tf` | Cluster provision karo. Naya data node add karna ho — count = 3 karo, terraform apply |
+| `cluster-setup/configs/master.yml` | Master node pe deploy karo. discovery.seed_hosts me naya node IP add karo jab cluster expand karo |
+| `cluster-setup/configs/data-node.yml` | Har data node pe copy karo — node.name change karo (elk-data-1, elk-data-2). Naya node add karo |
+| `cluster-setup/configs/kibana.yml` | elasticsearch.hosts list update karo jab naya node aaye. Kibana disconnect ho to ye file check karo |
+| `cluster-setup/install-cluster.sh` | Master pehle deploy karo, phir data nodes. NODE_TYPE=master or data se control hota hai |
 
 ---
 
-## Method 1 - Terraform (Recommended)
+## Single Node Setup
 
-### Step 1 - Fill terraform.tfvars
+### Step 1 — Fill terraform.tfvars
 
     aws_region    = "ap-south-1"
     ami_id        = "ami-0f58b397bc5c1f2e8"
@@ -67,106 +111,167 @@ Two installation methods available - Filebeat or Fluentd as log shipper.
     subnet_id     = "subnet-xxxxxxxxx"
     vpc_id        = "vpc-xxxxxxxxx"
 
-### Step 2 - Init and Apply
+### Step 2 — Provision EC2
 
     terraform init
     terraform plan
     terraform apply
 
-Note the instance_public_ip from output.
+### Step 3 — Deploy Stack (choose one)
 
-### Step 3 - SSH into EC2
+    # Copy scripts to EC2
+    scp -i your-key.pem -r manual-setup ubuntu@<instance_public_ip>:~
+    ssh -i your-key.pem ubuntu@<instance_public_ip>
 
-    ssh -i /path/to/your-key.pem ubuntu@<instance_public_ip>
+    # ELK (Filebeat + Logstash)
+    chmod +x manual-setup/install-filebeat.sh && ./manual-setup/install-filebeat.sh
 
-### Step 4 - Copy Scripts to EC2
+    # EFK (Fluentd, no Logstash)
+    chmod +x manual-setup/install-fluentd.sh && ./manual-setup/install-fluentd.sh
 
-    scp -i /path/to/your-key.pem manual-setup/install-filebeat.sh ubuntu@<instance_public_ip>:~
-    scp -i /path/to/your-key.pem manual-setup/install-fluentd.sh ubuntu@<instance_public_ip>:~
+### Step 4 — Apply ILM Policy
 
-### Step 5a - Run Filebeat Method
+    curl -X PUT http://localhost:9200/_ilm/policy/elk-policy \
+      -H 'Content-Type: application/json' \
+      -d @elasticsearch/ilm-policy.json
 
-    chmod +x install-filebeat.sh
-    ./install-filebeat.sh
+### Verify Services
 
-### Step 5b - Run Fluentd Method
+    # ELK
+    sudo systemctl status elasticsearch kibana logstash filebeat
 
-    chmod +x install-fluentd.sh
-    ./install-fluentd.sh
-
----
-
-## Method 2 - Manual (Without Terraform)
-
-Spin up any Ubuntu 22.04 EC2 manually from AWS Console.
-Open ports 22, 5601, 9200, 5044 in Security Group, then:
-
-    scp -i /path/to/your-key.pem manual-setup/install-filebeat.sh ubuntu@<instance_public_ip>:~
-    scp -i /path/to/your-key.pem manual-setup/install-fluentd.sh ubuntu@<instance_public_ip>:~
-    ssh -i /path/to/your-key.pem ubuntu@<instance_public_ip>
-
-    # Choose one:
-    chmod +x install-filebeat.sh && ./install-filebeat.sh
-    # OR
-    chmod +x install-fluentd.sh && ./install-fluentd.sh
+    # EFK
+    sudo systemctl status elasticsearch kibana td-agent
 
 ---
 
-## Verify Services
+## Multi-Node Cluster Setup
 
-    # Filebeat method
-    sudo systemctl status elasticsearch
-    sudo systemctl status kibana
-    sudo systemctl status logstash
-    sudo systemctl status filebeat
+### Step 1 — Provision 3 EC2s
 
-    # Fluentd method
-    sudo systemctl status elasticsearch
-    sudo systemctl status kibana
-    sudo systemctl status td-agent
+    cd cluster-setup/terraform
+    terraform init
+    terraform apply
 
-All should show: active (running)
+    # Note all 3 IPs from output
+
+### Step 2 — Update configs with real IPs
+
+Edit cluster-setup/configs/master.yml and data-node.yml:
+
+    discovery.seed_hosts:
+      - <master_private_ip>
+      - <data1_private_ip>
+      - <data2_private_ip>
+
+### Step 3 — Deploy Master Node First
+
+    scp -i your-key.pem -r cluster-setup ubuntu@<master_ip>:~
+    ssh -i your-key.pem ubuntu@<master_ip>
+    NODE_TYPE=master ./cluster-setup/install-cluster.sh
+
+### Step 4 — Deploy Data Nodes
+
+    # Data Node 1
+    scp -i your-key.pem -r cluster-setup ubuntu@<data1_ip>:~
+    ssh -i your-key.pem ubuntu@<data1_ip>
+    NODE_TYPE=data ./cluster-setup/install-cluster.sh
+
+    # Data Node 2 (same steps)
+
+### Step 5 — Verify Cluster Health
+
+    curl http://<master_ip>:9200/_cluster/health?pretty
+    curl http://<master_ip>:9200/_cat/nodes?v
+    curl http://<master_ip>:9200/_cat/shards?v
 
 ---
 
-## Access in Browser
+## SRE Operations Reference
 
-| Service       | URL                                    |
-|---------------|----------------------------------------|
-| Kibana        | http://<instance_public_ip>:5601       |
-| Elasticsearch | http://<instance_public_ip>:9200       |
+### Cluster Health Commands
+
+    # Overall health (green/yellow/red)
+    curl localhost:9200/_cluster/health?pretty
+
+    # Node status
+    curl localhost:9200/_cat/nodes?v
+
+    # Shard allocation
+    curl localhost:9200/_cat/allocation?v
+
+    # Unassigned shards fix
+    curl -X POST localhost:9200/_cluster/reroute?retry_failed=true
+
+    # Disk usage per index
+    curl localhost:9200/_cat/indices?v&s=store.size:desc
+
+### ILM Policy Apply/Update
+
+    # Apply policy
+    curl -X PUT localhost:9200/_ilm/policy/elk-policy \
+      -H 'Content-Type: application/json' \
+      -d @elasticsearch/ilm-policy.json
+
+    # Check policy status
+    curl localhost:9200/_ilm/policy/elk-policy?pretty
+
+### Log Check
+
+    journalctl -u elasticsearch -f
+    journalctl -u kibana -f
+    journalctl -u td-agent -f
 
 ---
 
-## Verify Elasticsearch
+## Single Node vs Cluster — When to Use
 
-    curl http://localhost:9200
-
-Should return cluster info in JSON.
+| Scenario | Single Node | Multi-Node Cluster |
+|----------|-------------|-------------------|
+| Environment | Dev / Demo | Production |
+| Disk full | EBS resize + ILM tighten | Naya data node add karo |
+| Node down | Service restart | Cluster self-heal, replicas active |
+| Log retention | ilm-policy.json update | Same policy, cluster-wide apply |
+| Scale up | Instance type upgrade | Data node count badhao |
+| Data safety | No replica (single point of failure) | Replica shards on different nodes |
 
 ---
 
-## Filebeat vs Fluentd
+## ELK vs EFK — When to Use
 
-| Feature      | Filebeat         | Fluentd              |
-|--------------|------------------|----------------------|
-| Weight       | Lightweight      | Heavy but powerful   |
-| Logstash     | Required         | Not needed           |
-| Plugins      | Limited          | 500+ plugins         |
-| Kubernetes   | Limited          | Native support       |
-| Best for     | Simple EC2 setup | Complex log routing  |
+| Feature | Filebeat (ELK) | Fluentd (EFK) |
+|---------|---------------|---------------|
+| Logstash needed | Yes | No |
+| Weight | Lightweight | Heavier but powerful |
+| Plugins | Limited | 500+ plugins |
+| Kubernetes | Limited | Native Daemonset support |
+| Log transformation | Via Logstash | Built-in filters |
+| Best for | Simple EC2 log shipping | Complex multi-source routing |
+
+---
+
+## Access
+
+| Service | URL | Login |
+|---------|-----|-------|
+| Kibana | http://\<ip\>:5601 | - |
+| Elasticsearch | http://\<ip\>:9200 | - |
 
 ---
 
 ## Cleanup
 
+    # Single node
     terraform destroy
+
+    # Cluster
+    cd cluster-setup/terraform && terraform destroy
 
 ---
 
 ## Author
 
-Anuj - DevOps and SRE Engineer
+Anuj — DevOps and SRE Engineer
 Working with AWS, Kubernetes, Terraform, and Observability stacks in production.
 
 GitHub: https://github.com/anuj-devops-sre
