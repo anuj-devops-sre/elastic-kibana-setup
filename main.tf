@@ -59,3 +59,20 @@ resource "aws_security_group" "elk_sg" {
     Name = "elk-sg"
   }
 }
+
+resource "aws_ebs_volume" "elk_data" {
+  availability_zone = aws_instance.elk.availability_zone
+  size              = 50
+  type              = "gp3"
+
+  tags = {
+    Name = "elk-data"
+  }
+}
+
+resource "aws_volume_attachment" "elk_ebs" {
+  device_name  = "/dev/xvdf"
+  volume_id    = aws_ebs_volume.elk_data.id
+  instance_id  = aws_instance.elk.id
+  force_detach = true
+}
